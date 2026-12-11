@@ -1,7 +1,7 @@
 # PSNI Server Room Sign-In Android App
 
 A simple Kotlin/Android application for server-room visitor sign-in/sign-out tracking using a local SQLite database and best-effort CSV exports to an SMB fileshare using **SMBJ 0.13.0**.
-It is intended to be installed on an Android 16 tablet in kiosk mode (app pinning).
+It is intended to be installed on an Android 7.1.1 (API 25) or newer tablet in kiosk mode (app pinning), including the Samsung Galaxy Tab E.
 
 ## Installation
 
@@ -11,6 +11,34 @@ The debug build signed installer package is usually named `app-debug.apk`.
 2. Open the installer package
 3. Since the package is not coming from Google Play Store, you may need to select "Allow from this source" in the Download Manager settings.
 4. Additional pop-up warnings may need to be accepted to allow installation from untrusted sources.
+
+## Kiosk setup on Android tablets
+
+In PSNI Sign-In, open the settings gear, enter the admin passcode, and go to
+**Application → Kiosk setup (app pinning)**. **Open Android security settings**
+opens the tablet’s Security screen, or the main Settings screen if needed.
+**Android App Pinning documentation** opens the selected guide in a browser.
+
+1. In Android Settings, search for **App pinning**, **Screen pinning**, or
+   **Pin windows** and turn it on. Enable the option to require the tablet’s PIN,
+   pattern, or password when unpinning, if offered.
+2. Return to the PSNI Sign-In home screen and open **Recents** (Overview).
+   On most tablets, tap the app icon above the preview and select **Pin**.
+   On Android 8.1 and earlier, look for the pin icon on the app preview.
+3. To unpin, hold **Back + Recents** with three-button navigation, hold
+   **Back + Home** with two-button navigation, or swipe up and hold with gesture
+   navigation. Enter the tablet’s unlock credential if prompted.
+   [Google’s pin and unpin steps](https://support.google.com/android/answer/9455138?hl=en)
+
+| Android version or tablet | Where to look in Settings | Guide |
+| --- | --- | --- |
+| Android 6–9 | **Security** or **Security & location** → **Screen pinning**. Some versions put it under **Advanced**. | [Motorola Android 6–9](https://en-emea.support.motorola.com/app/answers/detail/a_id/143264/~/screen-pinning) |
+| Android 10–12 | **Security** → **Advanced** (if shown) → **App pinning** or **Screen pinning**. | [Motorola Android 10–12](https://en-us.support.motorola.com/app/answers/detail/a_id/157221/~/screen-pinning/) |
+| Android 13 and newer | **Security & privacy** → **More security settings** → **App pinning**. Menu names vary by tablet. | [Motorola Android 13+](https://en-us.support.motorola.com/app/answers/detail/a_id/157221/~/screen-pinning/) |
+| Samsung Galaxy tablets | **Security and privacy** → **More security settings** → **Allow apps to be pinned**. | [Samsung Galaxy instructions](https://www.samsung.com/us/support/answer/ANS10004865/) |
+
+The APK requires Android 7.1 or newer. Android 6 instructions describe the tablet feature. For a centrally managed kiosk, use an Android Enterprise
+device policy controller to configure lock task mode. [Android Enterprise lock task mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode)
 
 ## CSV exports to SMB fileshare (optional)
 
@@ -41,7 +69,34 @@ SQLite records (or just the CSV header if there are no records), then makes the
 timestamped copy. An existing yearly CSV is copied as-is. The page reports whether
 that copy succeeded or failed.
 
-## Slack notifications (optional)
+## Sign-in notifications (optional)
+
+In the **Admin** tab, select **Slack** or **Microsoft Teams** in **Notification
+provider** and save to activate it. The app retains each provider’s settings
+when you switch. Existing installations default to Slack.
+
+### Microsoft Teams setup
+
+1. Create a single-tenant app registration in the Microsoft Entra admin center.
+   Record its directory (tenant) ID and application (client) ID. Under
+   **Authentication**, enable **Allow public client flows**.
+   [Microsoft Entra device-code sign-in](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-device-code)
+2. Add the delegated Microsoft Graph permissions **User.Read** and
+   **ChannelMessage.Send**. Grant consent as required. The app requests
+   **offline_access** to keep the account connected across restarts.
+3. Select **Microsoft Teams**, enter the Entra IDs, and tap **Connect Teams**.
+   Open the Microsoft sign-in page and enter the displayed code using the
+   work or school account that can post to the destination channel.
+4. Enter the **Channel team ID** and **Channel ID**, check **Enable Teams
+   notifications**, and save. For a standard channel link, use its `groupId`
+   query parameter for the team ID and the identifier after `/channel/`
+   for the channel ID.
+
+The app posts the visitor’s name, sign-in time, and reason in the background
+after a successful sign-in. Use **Reconnect Teams** if the account needs
+reauthorization. See `AppConfig_test.example.properties` for optional defaults.
+
+### Slack setup
 
 Configure a Slack bot token and a channel name or ID in the Admin tab, then enable
 Slack notifications. The bot needs the `chat:write` OAuth scope and access to the
@@ -76,9 +131,11 @@ because it performs the same transaction type.
 4. Install Android SDK 36 if Android Studio requests it.
 5. Use JDK 17.
 6. Set the SMB values in `AppConfig_test.properties` or from the Fileshare admin tab before testing SMB export.
-7. Build and run on Android 8.0 (API 26) or newer.
+7. Build and run on Android 7.1.1 (API 25) or newer.
 
 The project specifies Android Gradle Plugin 9.2.1, Kotlin 2.3.21, Gradle 9.4.1, compile/target SDK 36, and SMBJ 0.13.0.
+
+Core library desugaring supplies the app's `java.time` APIs on Android 7.1.1.
 
 > The standard `gradle-wrapper.jar` binary is intentionally not included in this generated source archive. Android Studio can import/sync the project directly. If you want command-line `./gradlew` usage, generate/add the wrapper from Android Studio or a local Gradle installation.
 

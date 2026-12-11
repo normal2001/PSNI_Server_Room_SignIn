@@ -74,13 +74,17 @@ class SignInActivity : BaseHomeActivity() {
             val visitReason = reason.ifBlank { null }
             app.database.insertSignIn(firstName, lastName, signInDateTime, visitReason)
             app.csvExporter.exportCurrentYearAsync()
-            SlackIntegration.notifySuccessfulSignInAsync(
-                firstName,
-                lastName,
-                signInDateTime,
-                visitReason,
-                app.logger
-            )
+            when (AppConfig.notificationProvider) {
+                NotificationProvider.SLACK ->
+                    SlackIntegration.notifySuccessfulSignInAsync(firstName, lastName, signInDateTime, visitReason, app.logger)
+                NotificationProvider.TEAMS -> {
+                    val message = buildString {
+                        append("Visitor $firstName $lastName signed in to the server room at $signInDateTime.")
+                        if (!visitReason.isNullOrBlank()) append(" Reason: $visitReason.")
+                    }
+                    app.teams.notifyAsync(AppConfig.teamsSettings, message, app.logger)
+                }
+            }
             submitButton.isEnabled = false
             showMessage("Successfully signed in.")
             returnHomeAfterDelay()

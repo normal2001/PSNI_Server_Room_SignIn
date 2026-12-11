@@ -14,8 +14,13 @@ val stringDefaults = linkedMapOf(
     "SMB_PASSWORD" to "",
     "SMB_DOMAIN" to "",
     "ADMIN_PASSCODE" to "1234",
+    "NOTIFICATION_PROVIDER" to "Slack",
     "SLACK_CHANNEL" to "",
     "SLACK_BOT_TOKEN" to "",
+    "TEAMS_TENANT_ID" to "",
+    "TEAMS_CLIENT_ID" to "",
+    "TEAMS_CHANNEL_TEAM_ID" to "",
+    "TEAMS_CHANNEL_ID" to "",
     "DATABASE_PATH" to "psni_server_room_sign_in.db",
     "AUDIT_LOG_PATH" to "psni_server_room_sign_in_audit.txt",
     "ERROR_LOG_PATH" to "psni_server_room_sign_in_error.txt",
@@ -25,6 +30,7 @@ val stringDefaults = linkedMapOf(
 val booleanDefaults = linkedMapOf(
     "SMB_EXPORT_ENABLED" to false,
     "SLACK_NOTIFICATIONS_ENABLED" to false,
+    "TEAMS_NOTIFICATIONS_ENABLED" to false,
     "useMockData" to false
 )
 
@@ -51,7 +57,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.psnisignin"
-        minSdk = 26
+        minSdk = 25
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
@@ -59,6 +65,8 @@ android {
 
     // Compile Java source code for Java 17.
     compileOptions {
+        // Backport java.time APIs for Android 7.1 (API 25).
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -85,6 +93,7 @@ kotlin {
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     implementation("com.hierynomus:smbj:0.13.0")
 }
 

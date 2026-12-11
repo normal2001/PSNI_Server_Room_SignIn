@@ -1,5 +1,7 @@
 package com.example.psnisignin
 
+import android.app.ActivityManager
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
@@ -8,14 +10,21 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TableLayout
 import android.widget.TableRow
 import android.widget.TextView
+import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -31,6 +40,7 @@ class AdminListActivity : BaseHomeActivity() {
     private lateinit var rangeText: TextView
     private lateinit var messageText: TextView
     private lateinit var endDate: LocalDate
+    private var teamsSignInDialog: AlertDialog? = null
 
     /**
      * Purpose: Initialize the admin table and recover the selected ending date from the Intent.
@@ -67,6 +77,12 @@ class AdminListActivity : BaseHomeActivity() {
     override fun onResume() {
         super.onResume()
         loadTable()
+        updateTeamsAccountStatus()
+    }
+
+    override fun onDestroy() {
+        teamsSignInDialog?.dismiss()
+        super.onDestroy()
     }
 
     /**
@@ -124,6 +140,38 @@ class AdminListActivity : BaseHomeActivity() {
         findViewById<CheckBox>(R.id.slackNotificationsEnabledInput).isChecked = AppConfig.SLACK_NOTIFICATIONS_ENABLED
         setInput(R.id.slackChannelInput, AppConfig.SLACK_CHANNEL)
         setInput(R.id.slackBotTokenInput, AppConfig.SLACK_BOT_TOKEN)
+
+        val teams = AppConfig.teamsSettings
+        findViewById<CheckBox>(R.id.teamsNotificationsEnabledInput).isChecked = teams.enabled
+        setInput(R.id.teamsTenantInput, teams.connection.tenantId)
+        setInput(R.id.teamsClientInput, teams.connection.clientId)
+        setInput(R.id.teamsChannelTeamInput, teams.channelTeamId)
+        setInput(R.id.teamsChannelInput, teams.channelId)
+        setupSpinner(R.id.notificationProviderInput, NotificationProvider.entries, AppConfig.notificationProvider)
+        onSpinnerChange(R.id.notificationProviderInput) {
+            val teamsSelected = selectedProvider() == NotificationProvider.TEAMS
+            findViewById<View>(R.id.slackSettings).visibility = if (teamsSelected) View.GONE else View.VISIBLE
+            findViewById<View>(R.id.teamsSettings).visibility = if (teamsSelected) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.adminMessageText).visibility = View.GONE
+            updateTeamsAccountStatus()
+        }
+    }
+
+    private fun <T> setupSpinner(id: Int, values: List<T>, selected: T) {
+        findViewById<Spinner>(id).apply {
+            adapter = ArrayAdapter(this@AdminListActivity, android.R.layout.simple_spinner_item, values).apply {
+                setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            setSelection(values.indexOf(selected).coerceAtLeast(0))
+        }
+    }
+
+    private fun onSpinnerChange(id: Int, action: () -> Unit) {
+        findViewById<Spinner>(id).onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = action()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        action()
     }
 
     /** Attach save, passcode-change, and manual-export actions. */
@@ -153,6 +201,14 @@ class AdminListActivity : BaseHomeActivity() {
             }
         }
         findViewById<Button>(R.id.saveApplicationButton).setOnClickListener { saveApplicationSettings() }
+        findViewById<Button>(R.id.openKioskSettingsButton).setOnClickListener {
+            openKioskTarget(
+                R.string.kiosk_settings_unavailable,
+                Intent(Settings.ACTION_SECURITY_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS)
+            )
+        }
+        findViewById<Button>(R.id.kioskGuidesButton).setOnClickListener { showKioskGuides() }
         findViewById<Button>(R.id.viewAuditLogButton).setOnClickListener {
             viewLog("audit", R.id.auditLogPathInput, AppConfig.AUDIT_LOG_PATH)
         }
@@ -161,6 +217,54 @@ class AdminListActivity : BaseHomeActivity() {
         }
         findViewById<Button>(R.id.changePasscodeButton).setOnClickListener { changePasscode() }
         findViewById<Button>(R.id.saveAdminButton).setOnClickListener { saveAdminSettings() }
+        findViewById<Button>(R.id.connectTeamsButton).setOnClickListener { connectTeams() }
+        findViewById<Button>(R.id.disconnectTeamsButton).setOnClickListener { disconnectTeams() }
+        val accountStatusWatcher = object : TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = updateTeamsAccountStatus()
+            override fun afterTextChanged(text: Editable?) = Unit
+        }
+        findViewById<EditText>(R.id.teamsTenantInput).addTextChangedListener(accountStatusWatcher)
+        findViewById<EditText>(R.id.teamsClientInput).addTextChangedListener(accountStatusWatcher)
+    }
+
+    private fun showKioskGuides() {
+        val guides = listOf(
+            R.string.kiosk_guide_android_navigation to "https://support.google.com/android/answer/9455138?hl=en",
+            R.string.kiosk_guide_samsung to "https://www.samsung.com/us/support/answer/ANS10004865/",
+            R.string.kiosk_guide_managed to "https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode"
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.kiosk_guides)
+            .setItems(guides.map { getText(it.first) }.toTypedArray()) { _, index ->
+                openKioskTarget(
+                    R.string.kiosk_browser_unavailable,
+                    Intent(Intent.ACTION_VIEW, Uri.parse(guides[index].second))
+                )
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun openKioskTarget(unavailableMessage: Int, vararg intents: Intent) {
+        val status = findViewById<TextView>(R.id.kioskMessageText)
+        status.visibility = View.GONE
+        val activityManager = getSystemService(ActivityManager::class.java)
+        if (activityManager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED) {
+            showSettingsMessage(R.id.kioskMessageText, getString(R.string.kiosk_unpin_first), isError = true)
+            return
+        }
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // A manufacturer build may omit this intent handler.
+            } catch (_: SecurityException) {
+                // A managed tablet may restrict this screen.
+            }
+        }
+        showSettingsMessage(R.id.kioskMessageText, getString(unavailableMessage), isError = true)
     }
 
     /** Open a configured log with Android's default text viewer and temporary read access. */
@@ -273,25 +377,145 @@ class AdminListActivity : BaseHomeActivity() {
         showSettingsMessage(R.id.adminMessageText, "Admin passcode changed.")
     }
 
-    /** Persist Slack settings without changing the passcode field. */
+    /** Save and activate the selected provider. */
     private fun saveAdminSettings() {
+        if (selectedProvider() == NotificationProvider.TEAMS) {
+            val settings = TeamsSettings(
+                findViewById<CheckBox>(R.id.teamsNotificationsEnabledInput).isChecked,
+                teamsConnection(),
+                inputText(R.id.teamsChannelTeamInput).trim().lowercase(),
+                Uri.decode(inputText(R.id.teamsChannelInput).trim())
+            )
+            val problem = settings.validationError()
+            val identity = app.teams.account.identity(settings.connection)
+            if (problem != null) {
+                showSettingsMessage(R.id.adminMessageText, problem, isError = true)
+                return
+            }
+            if (settings.enabled && (identity == null || identity.reconnectRequired)) {
+                showSettingsMessage(R.id.adminMessageText, "Connect a Microsoft Teams account before enabling notifications.", isError = true)
+                return
+            }
+            AppConfig.saveTeamsSettings(settings)
+        } else if (!saveSlackSettings()) return
+
+        showSettingsMessage(R.id.adminMessageText, "Admin settings saved.")
+    }
+
+    private fun saveSlackSettings(): Boolean {
         val notificationsEnabled = findViewById<CheckBox>(R.id.slackNotificationsEnabledInput).isChecked
         val channel = inputText(R.id.slackChannelInput).trim().removePrefix("#")
         val botToken = inputText(R.id.slackBotTokenInput).trim()
         if (notificationsEnabled && botToken.isBlank()) {
             showSettingsMessage(R.id.adminMessageText, "Slack bot token is required when notifications are enabled.", isError = true)
-            return
+            return false
         }
         if (notificationsEnabled && channel.isBlank()) {
             showSettingsMessage(R.id.adminMessageText, "Slack channel is required for channel notifications.", isError = true)
-            return
+            return false
         }
         AppConfig.saveAdmin(
             slackNotificationsEnabled = notificationsEnabled,
             slackChannel = channel,
             slackBotToken = botToken
         )
-        showSettingsMessage(R.id.adminMessageText, "Admin settings saved.")
+        return true
+    }
+
+    private fun selectedProvider(): NotificationProvider =
+        findViewById<Spinner>(R.id.notificationProviderInput).selectedItem as NotificationProvider
+
+    private fun teamsConnection() = TeamsConnection(
+        inputText(R.id.teamsTenantInput).trim().lowercase(),
+        inputText(R.id.teamsClientInput).trim().lowercase()
+    )
+
+    private fun updateTeamsAccountStatus() {
+        val identity = app.teams.account.identity(teamsConnection())
+        findViewById<TextView>(R.id.teamsAccountStatus).text = when {
+            identity == null -> "Microsoft Teams account is disconnected."
+            identity.reconnectRequired -> "Microsoft Teams account needs to be reconnected."
+            identity.displayName.isNotBlank() -> "Connected as ${identity.displayName}"
+            else -> "Microsoft Teams account is connected."
+        }
+        findViewById<Button>(R.id.connectTeamsButton).text = if (identity == null) "Connect Teams" else "Reconnect Teams"
+        findViewById<Button>(R.id.disconnectTeamsButton).isEnabled = identity != null
+    }
+
+    private fun connectTeams() {
+        val connection = teamsConnection()
+        val problem = connection.validationError()
+        if (problem != null) {
+            showSettingsMessage(R.id.adminMessageText, problem, isError = true)
+            return
+        }
+        val account = app.teams.account
+        var verificationUrl: String? = null
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Connect Microsoft Teams")
+            .setMessage("Requesting a Microsoft sign-in code…")
+            .setPositiveButton("Open sign-in page", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        teamsSignInDialog = dialog
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+            isEnabled = false
+            setOnClickListener {
+                val uri = verificationUrl?.let(Uri::parse) ?: return@setOnClickListener
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                } catch (_: ActivityNotFoundException) {
+                    // The displayed URL and code can still be used on another device.
+                    isEnabled = false
+                }
+            }
+        }
+        val worker = Thread({
+            val result = runCatching {
+                account.authorize(connection) { url, code ->
+                    runOnUiThread {
+                        if (dialog.isShowing && !isDestroyed) {
+                            dialog.setMessage("Open $url and enter $code. Use the work or school account that will send Teams notifications.")
+                            verificationUrl = url
+                            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        }
+                    }
+                }
+            }
+            runOnUiThread {
+                if (dialog.isShowing && !isFinishing && !isDestroyed) {
+                    dialog.dismiss()
+                    runCatching { account.link(result.getOrThrow()) }.fold(
+                        onSuccess = {
+                            updateTeamsAccountStatus()
+                            showSettingsMessage(R.id.adminMessageText, "Teams account connected. Save Admin Settings to apply your provider and delivery settings.")
+                        },
+                        onFailure = {
+                            app.logger.error("TEAMS_CONNECT_FAILED", "Could not connect Microsoft Teams", it)
+                            val detail = if (it is IOException) it.message else null
+                            showSettingsMessage(R.id.adminMessageText, detail ?: "Could not connect Microsoft Teams.", isError = true)
+                        }
+                    )
+                }
+            }
+        }, "teams-sign-in")
+        dialog.setOnDismissListener {
+            teamsSignInDialog = null
+            worker.interrupt()
+        }
+        worker.start()
+    }
+
+    private fun disconnectTeams() {
+        try {
+            app.teams.account.disconnect()
+            updateTeamsAccountStatus()
+            showSettingsMessage(R.id.adminMessageText, "Teams account disconnected.")
+        } catch (e: Exception) {
+            app.logger.error("TEAMS_DISCONNECT_FAILED", "Could not disconnect Microsoft Teams", e)
+            showSettingsMessage(R.id.adminMessageText, "Could not disconnect Microsoft Teams.", isError = true)
+        }
     }
 
     private fun setInput(id: Int, value: String) {

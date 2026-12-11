@@ -2,6 +2,7 @@ package com.example.psnisignin
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 
 /**
  * Central place for every setting that a site administrator is expected to change.
@@ -109,6 +110,22 @@ object AppConfig {
             ?.apply()
     }
 
+    val notificationProvider: NotificationProvider
+        get() = if (stringValue("NOTIFICATION_PROVIDER", BuildConfig.NOTIFICATION_PROVIDER).trim().equals("Teams", ignoreCase = true)) {
+            NotificationProvider.TEAMS
+        } else NotificationProvider.SLACK
+
+    val teamsSettings: TeamsSettings
+        get() = TeamsSettings(
+            booleanValue("TEAMS_NOTIFICATIONS_ENABLED", BuildConfig.TEAMS_NOTIFICATIONS_ENABLED),
+            TeamsConnection(
+                stringValue("TEAMS_TENANT_ID", BuildConfig.TEAMS_TENANT_ID).trim().lowercase(),
+                stringValue("TEAMS_CLIENT_ID", BuildConfig.TEAMS_CLIENT_ID).trim().lowercase()
+            ),
+            stringValue("TEAMS_CHANNEL_TEAM_ID", BuildConfig.TEAMS_CHANNEL_TEAM_ID).trim().lowercase(),
+            stringValue("TEAMS_CHANNEL_ID", Uri.decode(BuildConfig.TEAMS_CHANNEL_ID.trim())).trim()
+        )
+
     /** Save the Slack-related admin settings as one preference transaction. */
     fun saveAdmin(
         slackNotificationsEnabled: Boolean,
@@ -119,6 +136,18 @@ object AppConfig {
             ?.putBoolean("SLACK_NOTIFICATIONS_ENABLED", slackNotificationsEnabled)
             ?.putString("SLACK_CHANNEL", slackChannel)
             ?.putString("SLACK_BOT_TOKEN", slackBotToken)
+            ?.putString("NOTIFICATION_PROVIDER", "Slack")
+            ?.apply()
+    }
+
+    fun saveTeamsSettings(settings: TeamsSettings) {
+        preferences?.edit()
+            ?.putBoolean("TEAMS_NOTIFICATIONS_ENABLED", settings.enabled)
+            ?.putString("TEAMS_TENANT_ID", settings.connection.tenantId)
+            ?.putString("TEAMS_CLIENT_ID", settings.connection.clientId)
+            ?.putString("TEAMS_CHANNEL_TEAM_ID", settings.channelTeamId)
+            ?.putString("TEAMS_CHANNEL_ID", settings.channelId)
+            ?.putString("NOTIFICATION_PROVIDER", "Teams")
             ?.apply()
     }
 
